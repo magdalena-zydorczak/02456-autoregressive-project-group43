@@ -145,6 +145,11 @@ above in a few cells.
 
 Note that the `eval/` scripts expect your generated sequences to stored as a CSV files at `results/sequences/<name>.csv` like the `mock_data.csv`.
 
+## Classifier-free guidance
+
+The [CFG notebook](notebooks/04_classifier_free_guidance.ipynb) shows how the model uses family labels during training
+and how guidance strength changes the generated sequences.
+
 ## Evaluating what you generate
 
 See **[`eval/README.md`](eval/README.md)**.
