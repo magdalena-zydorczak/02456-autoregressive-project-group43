@@ -2,7 +2,7 @@
 
 Nothing here is a result. The point is to exercise our part of the project -
 condition dropout, the two branches, the guidance sweep, the scoring - without
-waiting for the trained Phase-1 RNN or the classifier head from
+waiting for the group's trained LSTM (`02_RNN.ipynb`) or the classifier head from
 `03_classifier.ipynb`. The data is synthetic, so the numbers say whether the
 *plumbing* works, not whether the model is any good at proteins.
 
@@ -24,7 +24,7 @@ from torch import nn
 from torch.utils.data import DataLoader
 
 from protgen.data import AA, FAMILIES, IGNORE_INDEX, ProteinDataset
-from protgen.models.cfg_gru import NULL_FAMILY, RNNEncoder, sample_cfg
+from protgen.models.cfg import ConditionalRNNEncoder, drop_condition, sample_cfg
 
 DEVICE = torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
 DATA_DIR, OUT_DIR = Path("data/fake"), Path("results/fake")
@@ -75,22 +75,15 @@ val_loader = DataLoader(data_val, batch_size=64)
 
 # ------------------------------------------------- the conditional generator
 torch.manual_seed(0)
-model = RNNEncoder(
-    vocab_size=data_train.vocab_size,
-    embedding_dim=32,
-    hidden_dim=128,
-    num_layers=1,
-    num_classes=len(FAMILIES),
+# the group's LSTM (protgen.models.rnn) plus a family embedding; on real data
+# notebook 04 starts this from results/rnn.pt instead of from scratch
+model = ConditionalRNNEncoder(
+    vocab_size=data_train.vocab_size, emb_dim=32, hidden=128, num_classes=len(FAMILIES),
 ).to(DEVICE)
 
 optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
 criterion = nn.CrossEntropyLoss(ignore_index=IGNORE_INDEX)
 p_uncond = 0.1
-
-
-def drop_condition(y, p):
-    drop = torch.rand(y.shape, device=y.device) < p
-    return torch.where(drop, torch.full_like(y, NULL_FAMILY), y)
 
 
 def epoch_loss(loader, train: bool, p: float) -> float:
@@ -99,7 +92,7 @@ def epoch_loss(loader, train: bool, p: float) -> float:
     for x, x_shifted, y, _ in loader:
         x, x_shifted, y = x.to(DEVICE), x_shifted.to(DEVICE), y.to(DEVICE)
         with torch.set_grad_enabled(train):
-            logits, _ = model(x, drop_condition(y, p))
+            logits, _ = model(x, y=drop_condition(y, p))
             loss = criterion(logits.reshape(-1, logits.shape[-1]), x_shifted.reshape(-1))
         if train:
             optimizer.zero_grad()

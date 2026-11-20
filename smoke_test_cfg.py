@@ -1,118 +1,124 @@
-"""Smoke test for the conditional GRU and classifier-free guidance.
+"""Smoke test for classifier-free guidance on the group's LSTM.
 
-Mirrors `notebooks/Phase1_GRU_Prototype_Code/phase2_smoke_test.py`: it checks
-shapes, interfaces and the guidance arithmetic on an UNTRAINED model, so it
-says nothing about sequence quality. Run it with the project environment:
+Checks shapes, the interface shared with `protgen.models.rnn`, and the guidance
+arithmetic on an UNTRAINED model, so it says nothing about sequence quality.
 
     uv run python smoke_test_cfg.py
 """
+
+import tempfile
+from pathlib import Path
 
 import torch
 from torch import nn
 
 from protgen.data import FAMILIES
-from protgen.models.cfg_gru import (
-    EOS,
+from protgen.models.cfg import (
     NULL_FAMILY,
-    RNNEncoder,
-    load_checkpoint,
-    sample,
+    ConditionalRNNEncoder,
+    drop_condition,
+    from_unconditional,
+    load_cfg,
     sample_cfg,
-    save_checkpoint,
 )
+from protgen.models.rnn import RNNEncoder, sample
 
-VOCAB, HIDDEN = 23, 64
+VOCAB, EMB, HIDDEN = 23, 16, 32
 torch.manual_seed(42)
 
 
-def check(label: str, condition: bool) -> None:
+def check(label, condition):
     if not condition:
         raise AssertionError(label)
     print(f"  ok   {label}")
 
 
-model = RNNEncoder(vocab_size=VOCAB, embedding_dim=32, hidden_dim=HIDDEN, num_layers=1)
-model.eval()
+base = RNNEncoder(vocab_size=VOCAB, emb_dim=EMB, hidden=HIDDEN).eval()
+tmp = Path(tempfile.mkdtemp())
+torch.save({"config": base.config, "state_dict": base.state_dict()}, tmp / "rnn.pt")  # as 02_RNN does
 
-print("shapes")
+print("starting from the group's checkpoint")
+model = from_unconditional(tmp / "rnn.pt").eval()
 x = torch.randint(3, 23, (4, 10))
-logits, h_all = model(x)
-check("forward returns (logits [B,T,V], h_all [B,T,H])",
+with torch.no_grad():
+    base_logits, base_h = base(x)
+    logits, h_all = model(x)
+    fam_logits, _ = model(x, y=torch.zeros(4, dtype=torch.long))
+check("forward returns (logits [B,T,V], h_all [B,T,H]) like rnn.RNNEncoder",
       logits.shape == (4, 10, VOCAB) and h_all.shape == (4, 10, HIDDEN))
+check("before fine-tuning, the null branch equals the group's LSTM",
+      torch.allclose(logits, base_logits, atol=1e-6) and torch.allclose(h_all, base_h, atol=1e-6))
+check("before fine-tuning, a family condition changes nothing either",
+      torch.allclose(fam_logits, base_logits, atol=1e-6))
 
-step_logits, h_t, h_new = model.step(x[:, 0], None)
-check("step returns (logits [N,V], h_t [N,H], h_new [L,N,H])",
-      step_logits.shape == (4, VOCAB) and h_t.shape == (4, HIDDEN)
-      and h_new.shape == (1, 4, HIDDEN))
+# give the family table some weight, as training would
+with torch.no_grad():
+    model.family_embed.weight.normal_()
 
 print("\nstep agrees with forward")
 with torch.no_grad():
-    h = None
+    logits, h_all = model(x)
+    state = None
     for i in range(x.shape[1]):
-        li, h_ti, h = model.step(x[:, i], h)
-    check("rolled-out step logits match forward's last position",
-          torch.allclose(li, logits[:, -1, :], atol=1e-5))
-    check("h_t is the prefix feature the classifier head was trained on",
-          torch.allclose(h_ti, h_all[:, -1, :], atol=1e-5))
+        li, h_ti, state = model.step(x[:, i], state)
+check("rolled-out step logits match forward's last position",
+      torch.allclose(li, logits[:, -1], atol=1e-5))
+check("h_t is the prefix feature the classifier head reads",
+      torch.allclose(h_ti, h_all[:, -1], atol=1e-5))
+check("state is the LSTM (h, c) tuple", isinstance(state, tuple) and len(state) == 2)
 
 print("\nconditioning")
 with torch.no_grad():
-    cond = model(x, torch.zeros(4, dtype=torch.long))[0]
-    null = model(x, None)[0]
-    explicit_null = model(x, torch.full((4,), NULL_FAMILY))[0]
-check("no condition == the null condition (so 03_classifier.ipynb is unaffected)",
-      torch.allclose(null, explicit_null, atol=1e-6))
-check("a family changes the logits", not torch.allclose(cond, null, atol=1e-4))
+    cond = model(x, y=torch.zeros(4, dtype=torch.long))[0]
+    explicit_null = model(x, y=torch.full((4,), NULL_FAMILY))[0]
+check("no family == the null family", torch.allclose(logits, explicit_null, atol=1e-6))
+check("a family changes the logits", not torch.allclose(cond, logits, atol=1e-4))
+dropped = drop_condition(torch.zeros(10_000, dtype=torch.long), 0.1)
+check("drop_condition nulls about 10% of the labels",
+      0.08 < (dropped == NULL_FAMILY).float().mean().item() < 0.12)
 
-print("\nthe classifier-guidance hook still works")
+print("\nthe group's sampler and classifier-guidance hook run on this model")
 head = nn.Linear(HIDDEN, len(FAMILIES))
 
 
-def guidance(lam, target=2):
+def guidance(lam, target=2):  # copied from 03_classifier.ipynb
     @torch.no_grad()
-    def logit_fn(logits, h, i):
+    def logit_fn(logits, state, i):
         B, V = logits.shape
         cand = torch.arange(V, device=logits.device).repeat(B)
-        _, h_next, _ = model.step(cand, h.repeat_interleave(V, dim=1))
+        wide = tuple(s.repeat_interleave(V, dim=1) for s in state)
+        _, h_next, _ = model.step(cand, wide)
         logp_y = torch.log_softmax(head(h_next), -1)[:, target].view(B, V)
         return logits + lam * logp_y
     return logit_fn
 
 
-guided = sample(model, n=4, logit_fn=guidance(3.0), max_residues=20)
-check("sample() accepts the logit_fn hook", len(guided) == 4)
+check("rnn.sample() with the logit_fn hook", len(sample(model, n=4, max_length=22, logit_fn=guidance(3.0))) == 4)
 
 print("\nclassifier-free guidance arithmetic")
 with torch.no_grad():
     token = torch.full((8,), 5, dtype=torch.long)
     y = torch.cat([torch.zeros(4, dtype=torch.long), torch.full((4,), NULL_FAMILY)])
-    both, _, _ = model.step(token, None, y)
+    both = model.step(token, None, y)[0]
     lc, lu = both[:4], both[4:]
     only_cond = model.step(token[:4], None, torch.zeros(4, dtype=torch.long))[0]
-    only_uncond = model.step(token[:4], None, None)[0]
-check("the batched conditional half equals the conditional model alone",
-      torch.allclose(lc, only_cond, atol=1e-6))
-check("the batched null half equals the unconditional model alone",
-      torch.allclose(lu, only_uncond, atol=1e-6))
-check("w=0 recovers the unconditional logits",
-      torch.allclose(lu + 0.0 * (lc - lu), lu, atol=1e-6))
-check("w=1 recovers the conditional logits",
-      torch.allclose(lu + 1.0 * (lc - lu), lc, atol=1e-6))
+    only_uncond = model.step(token[:4])[0]
+check("the batched conditional half equals the conditional model alone", torch.allclose(lc, only_cond, atol=1e-6))
+check("the batched null half equals the unconditional model alone", torch.allclose(lu, only_uncond, atol=1e-6))
 
 print("\nsampling")
 for w in (0.0, 1.0, 3.0):
-    seqs = sample_cfg(model, n=8, family_id=1, guidance_scale=w, max_residues=30)
-    residues = set("".join(seqs))
-    check(f"w={w:g}: {len(seqs)} sequences, residues only",
-          len(seqs) == 8 and residues <= set("ACDEFGHIKLMNPQRSTVWY"))
-check("an unconditional sample runs too", len(sample(model, n=4, max_residues=20)) == 4)
+    seqs = sample_cfg(model, n=8, family_id=1, guidance_scale=w, max_length=32)
+    check(f"w={w:g}: 8 sequences, residues only",
+          len(seqs) == 8 and set("".join(seqs)) <= set("ACDEFGHIKLMNPQRSTVWY"))
 
 print("\ncheckpoint")
-save_checkpoint(model, "/tmp/rnn_smoke.pt")
-reloaded = load_checkpoint("/tmp/rnn_smoke.pt")
+torch.save({"config": model.config, "state_dict": model.state_dict()}, tmp / "cfg_rnn.pt")
+reloaded = load_cfg(tmp / "cfg_rnn.pt")
 with torch.no_grad():
     check("save/load round-trips the weights and the config",
-          torch.allclose(reloaded(x)[0], logits, atol=1e-6)
+          torch.allclose(reloaded(x, y=torch.ones(4, dtype=torch.long))[0],
+                         model(x, y=torch.ones(4, dtype=torch.long))[0], atol=1e-6)
           and reloaded.config == model.config)
 
 print("\nSMOKE TEST PASSED (model is UNTRAINED)")
