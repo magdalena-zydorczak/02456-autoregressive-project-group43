@@ -24,7 +24,7 @@ from torch import nn
 from torch.utils.data import DataLoader
 
 from protgen.data import AA, FAMILIES, IGNORE_INDEX, ProteinDataset
-from protgen.models.rnn import NULL_FAMILY, RNNEncoder, sample_cfg
+from protgen.models.cfg_gru import NULL_FAMILY, RNNEncoder, sample_cfg
 
 DEVICE = torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
 DATA_DIR, OUT_DIR = Path("data/fake"), Path("results/fake")

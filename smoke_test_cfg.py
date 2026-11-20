@@ -11,7 +11,7 @@ import torch
 from torch import nn
 
 from protgen.data import FAMILIES
-from protgen.models.rnn import (
+from protgen.models.cfg_gru import (
     EOS,
     NULL_FAMILY,
     RNNEncoder,

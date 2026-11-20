@@ -251,3 +251,6 @@ exercises/
 # fake-data demo of the guidance pipeline (not results)
 data/fake/
 results/fake/
+
+results/sequences/*.csv
+!results/sequences/mock_data.csv
