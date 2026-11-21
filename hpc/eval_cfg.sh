@@ -98,13 +98,30 @@ for NAME in $SETS; do
     uv run --group eval python eval/eval.py --samples "$CSV" --out "results/eval/$NAME" --fold
 done
 
-echo "== Structure comparison across sets"
-SET_ARGS=""
-for NAME in $SETS; do
-    [ -d "results/eval/$NAME/pdb" ] && SET_ARGS="$SET_ARGS $NAME=results/eval/$NAME"
-done
-uv run --group eval python eval/compare_structures.py --out results/structure_comparison --sets $SET_ARGS
+# compare_structures.py draws at most 8 sets in one figure and there are ten above, so two
+# figures - one per guidance method, each against the controls. Both start with control_real_HU:
+# the first set is the TM-score panel, so sharing it keeps median_best_tm comparable across them.
+compare() {
+    OUT="$1"
+    shift
+    SET_ARGS=""
+    for NAME in "$@"; do
+        [ -d "results/eval/$NAME/pdb" ] && SET_ARGS="$SET_ARGS $NAME=results/eval/$NAME"
+    done
+    if [ -z "$SET_ARGS" ]; then
+        echo "== $OUT: none of its sets were folded, skipping"
+        return
+    fi
+    echo "== $OUT"
+    uv run --group eval python eval/compare_structures.py --out "$OUT" --sets $SET_ARGS
+}
+
+compare results/structure_comparison_cfg \
+    control_real_HU control_shuffled_HU rnn_unguided cfg_w0 cfg_w1 cfg_w3 cfg_w10
+compare results/structure_comparison_classifier \
+    control_real_HU control_shuffled_HU control_real rnn_unguided cfg_w3 \
+    classifier_lambda3 classifier_lambda10
 
 echo "Done."
 echo "  results/eval/<set>/   eval.csv, summary.csv, pdb/"
-echo "  results/structure_comparison/   structures.csv, summary.csv, comparison.png"
+echo "  results/structure_comparison_cfg/, _classifier/   structures.csv, summary.csv, comparison.png"
