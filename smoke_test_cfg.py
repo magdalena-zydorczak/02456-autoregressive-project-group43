@@ -33,7 +33,7 @@ def check(label, condition):
     print(f"  ok   {label}")
 
 
-base = RNNEncoder(vocab_size=VOCAB, emb_dim=EMB, hidden=HIDDEN).eval()
+base = RNNEncoder(vocab_size=VOCAB, emb_dim=EMB, hidden=HIDDEN).eval()  # their default: 2 layers
 tmp = Path(tempfile.mkdtemp())
 torch.save({"config": base.config, "state_dict": base.state_dict()}, tmp / "rnn.pt")  # as 02_RNN does
 
@@ -114,7 +114,7 @@ for w in (0.0, 1.0, 3.0):
 
 print("\ncheckpoint")
 torch.save({"config": model.config, "state_dict": model.state_dict()}, tmp / "cfg_rnn.pt")
-reloaded = load_cfg(tmp / "cfg_rnn.pt")
+reloaded = load_cfg(tmp / "cfg_rnn.pt").eval()
 with torch.no_grad():
     check("save/load round-trips the weights and the config",
           torch.allclose(reloaded(x, y=torch.ones(4, dtype=torch.long))[0],

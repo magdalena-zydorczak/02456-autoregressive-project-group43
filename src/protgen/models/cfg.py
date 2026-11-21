@@ -1,9 +1,9 @@
 """Classifier-free guidance on top of the group's LSTM (`protgen.models.rnn`).
 
 `ConditionalRNNEncoder` is `rnn.RNNEncoder` plus one table: a family embedding
-added to every token embedding. Everything else - `embed`, `lstm`, `l_out`, the
-constructor arguments, the `(h, c)` state, the `forward` / `step` outputs - is
-inherited unchanged, so:
+added to the output of the group's `embed` layer. Their `forward` and `step` run
+as written (dropout, LayerNorm and any later change included); the constructor
+arguments, the `(h, c)` state and the outputs are theirs, so:
 
 - `rnn.sample(model, ...)` and the classifier-guidance hook in
   `03_classifier.ipynb` run on this model as they are. A call without a family
@@ -35,6 +35,22 @@ class ConditionalRNNEncoder(RNNEncoder):
         # one row per family plus the null row; zero means "no effect yet"
         self.family_embed = nn.Embedding(num_classes + 1, emb_dim)
         nn.init.zeros_(self.family_embed.weight)
+        # The family vector is added to the output of the group's `embed` layer, so
+        # their forward/step run unchanged (dropout, LayerNorm, whatever they add).
+        self._cond = None
+        self.embed.register_forward_hook(self._add_family)
+
+    def _add_family(self, module, inputs, out):
+        if self._cond is None:
+            raise RuntimeError("call the model through forward/step, not embed directly")
+        return out + (self._cond[:, None] if out.ndim == 3 else self._cond)
+
+    def _run(self, fn, y, batch_size, device, *args):
+        self._cond = self.family_embed(self._family(y, batch_size, device))
+        try:
+            return fn(*args)
+        finally:
+            self._cond = None
 
     def _family(self, y, batch_size, device):
         """Condition as a [B] long tensor; None -> the null id."""
@@ -47,15 +63,11 @@ class ConditionalRNNEncoder(RNNEncoder):
 
     # same signature as RNNEncoder.forward, with the family as an extra keyword
     def forward(self, x, state=None, y=None):
-        emb = self.embed(x) + self.family_embed(self._family(y, x.shape[0], x.device))[:, None]
-        h_all, _ = self.lstm(emb, state)
-        return self.l_out(h_all), h_all
+        return self._run(super().forward, y, x.shape[0], x.device, x, state)
 
     # same signature as RNNEncoder.step, so rnn.sample and the guidance hook work
     def step(self, token, state=None, y=None):
-        emb = self.embed(token) + self.family_embed(self._family(y, token.shape[0], token.device))
-        h_all, new_state = self.lstm(emb.unsqueeze(1), state)
-        return self.l_out(h_all[:, 0]), h_all[:, 0], new_state
+        return self._run(super().step, y, token.shape[0], token.device, token, state)
 
 
 def from_unconditional(path, device="cpu", num_classes=len(FAMILIES)):
