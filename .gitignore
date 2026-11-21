@@ -254,3 +254,7 @@ results/fake/
 
 results/sequences/*.csv
 !results/sequences/mock_data.csv
+
+# ...except the guidance comparison, which is the set the cluster folds (hpc/eval_cfg.sh);
+# committing it is how it travels there - see "On the cluster" in README.md.
+!results/sequences/guidance_comparison_100.csv
