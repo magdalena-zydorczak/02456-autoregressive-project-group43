@@ -37,8 +37,21 @@
 ##BSUB -N
 
 set -eu
-cd "$(dirname "$0")/.."
+# `bsub < hpc/eval_cfg.sh` runs a spooled copy from ~/.lsbatch, so $0 does not point into the
+# repository there. LSF sets LS_SUBCWD to the directory the job was submitted from: submit from
+# the repository root. Run directly (bash hpc/eval_cfg.sh), $0 still works.
+cd "${LS_SUBCWD:-$(dirname "$0")/..}"
 source hpc/env.sh
+
+# hpc/env.sh moves uv's package cache and the ESMFold weights off the home quota, but not the
+# Python interpreters uv downloads for .python-version: those go to ~/.local/share/uv/python,
+# and on a full home quota the extraction fails with "No space left on device" before any of this
+# script runs. UV_CACHE_DIR is already under $BLACKHOLE (or the repository) by now, so put the
+# interpreters beside it.
+export UV_PYTHON_INSTALL_DIR="${UV_PYTHON_INSTALL_DIR:-$(dirname "$UV_CACHE_DIR")/uvpython}"
+echo "uv cache:   $UV_CACHE_DIR"
+echo "uv python:  $UV_PYTHON_INSTALL_DIR"
+echo "weights:    ${HF_HOME:-unset}"
 
 SAMPLES="results/sequences/guidance_comparison_100.csv"
 SPLIT_DIR="results/sequences/guidance_split"
@@ -90,7 +103,7 @@ SET_ARGS=""
 for NAME in $SETS; do
     [ -d "results/eval/$NAME/pdb" ] && SET_ARGS="$SET_ARGS $NAME=results/eval/$NAME"
 done
-uv run --group eval python eval/compare_structures.py --out results/structure_comparison $SET_ARGS
+uv run --group eval python eval/compare_structures.py --out results/structure_comparison --sets $SET_ARGS
 
 echo "Done."
 echo "  results/eval/<set>/   eval.csv, summary.csv, pdb/"
