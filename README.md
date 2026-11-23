@@ -313,7 +313,8 @@ eval/              the entry points, runnable anywhere: eval.py, make_controls.p
                    eval/README.md
 hpc/               how to run them on the cluster: the #BSUB job scripts, the setup script and the
                    shared settings. logs/ is where a job's .out/.err land
-notebooks/         introduction.ipynb - the dataset class in a few cells
+notebooks/         01-04 the working notebooks; introduction.ipynb - the dataset class in a
+                   few cells
 config/            empty: your Hydra config, if you use one
 results/
   sequences/       sample CSVs (`sequence` column), tracked in git so that they travel to the
