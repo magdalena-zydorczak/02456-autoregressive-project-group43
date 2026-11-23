@@ -21,7 +21,8 @@ from protgen.models.cfg import (
     load_cfg,
     sample_cfg,
 )
-from protgen.models.rnn import RNNEncoder, sample
+from protgen.models.classifier import ProteinFamilyClassifier
+from protgen.models.rnn import BOS, PAD, RNNEncoder, sample
 
 VOCAB, EMB, HIDDEN = 23, 16, 32
 torch.manual_seed(42)
@@ -78,18 +79,21 @@ check("drop_condition nulls about 10% of the labels",
       0.08 < (dropped == NULL_FAMILY).float().mean().item() < 0.12)
 
 print("\nthe group's sampler and classifier-guidance hook run on this model")
-head = nn.Linear(HIDDEN, len(FAMILIES))
+HOOK_LENGTH = 22   # the max_length the hook is exercised at below
+head = ProteinFamilyClassifier(num_features=HOOK_LENGTH, vocab_size=VOCAB,
+                               embedding_dim=8, num_hidden=16, num_output=len(FAMILIES))
 
 
 def guidance(lam, target=2):  # copied from 03_classifier.ipynb
     @torch.no_grad()
-    def logit_fn(logits, state, i):
+    def logit_fn(logits, state, i, hist):
         B, V = logits.shape
-        cand = torch.arange(V, device=logits.device).repeat(B)
-        wide = tuple(s.repeat_interleave(V, dim=1) for s in state)
-        _, h_next, _ = model.step(cand, wide)
-        logp_y = torch.log_softmax(head(h_next), -1)[:, target].view(B, V)
-        return logits + lam * logp_y
+        cand = hist.repeat_interleave(V, dim=0)                         # (B*V, T)
+        cand[:, i + 1] = torch.arange(V, device=hist.device).repeat(B)  # candidate after the prefix
+        logp_y = torch.log_softmax(head(cand), dim=-1)[:, target].view(B, V)
+        out = logits + lam * logp_y
+        out[:, [PAD, BOS]] = float("-inf")
+        return out
     return logit_fn
 
 
