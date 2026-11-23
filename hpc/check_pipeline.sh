@@ -12,7 +12,7 @@
 #
 # 1. smoke_test_cfg.py on an untrained model (shapes, interfaces, guidance arithmetic)
 # 2. 02_RNN -> results/rnn.pt, 03_classifier -> results/classifier_head.pt and the lambda sweep,
-#    04_classifier_free_guidance -> results/cfg_rnn.pt and the CFG sweep. The executed copies,
+#    04_CFG -> results/cfg_rnn.pt and the CFG sweep. The executed copies,
 #    with their printed output, land in results/executed/.
 # 3. eval/diagnose_eos.py: does classifier guidance suppress <EOS>?
 # 4. Sequence metrics (no folding) on the regenerated guidance comparison.
@@ -32,7 +32,7 @@ step "smoke test"
 uv run python smoke_test_cfg.py
 
 mkdir -p results/executed results/sequences
-for nb in 02_RNN 03_classifier 04_classifier_free_guidance; do
+for nb in 02_RNN 03_classifier 04_CFG; do
     step "notebook $nb"
     uv run --with nbconvert jupyter nbconvert --to notebook --execute \
         --ExecutePreprocessor.timeout=3600 --output-dir results/executed "notebooks/$nb.ipynb"
