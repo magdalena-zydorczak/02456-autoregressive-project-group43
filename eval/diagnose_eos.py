@@ -5,11 +5,18 @@ explanation: the guidance term lambda * log p(HU | prefix + token) is added to e
 <EOS> included, and if the classifier scores "stop here" lower than "add a residue", a large
 lambda pushes p(<EOS>) towards zero.
 
-It reuses the sampler from protgen.models.rnn and the guidance hook from 03_classifier.ipynb, and
-records, at every step where the unguided model would stop with some probability (> 0.05):
+It reuses the sampler from protgen.models.rnn and the guidance hook from 03_classifier.ipynb. That
+hook now scores whole candidate sequences through the FFNN classifier
+(`protgen.models.classifier.ProteinFamilyClassifier`), rather than the next hidden state through a
+linear head, and it masks <PAD> and <BOS> out of the guided logits. The committed
+results/eos_diagnosis.csv predates both changes, so rerun this script before reading it beside the
+current notebooks.
+
+It records, at every step where the unguided model would stop with some probability (> 0.05):
 
 - p_eos_base:   p(<EOS>) from the LSTM alone
-- p_eos_guided: p(<EOS>) after guidance
+- p_eos_guided: p(<EOS>) after guidance. It differs from p_eos_base even at lambda 0, because
+                masking <PAD> and <BOS> gives their probability mass to the other tokens.
 - eos_gap:      log p(HU | +<EOS>) - mean over residues of log p(HU | +residue)
                 (negative means the classifier penalises stopping)
 
@@ -27,9 +34,9 @@ from pathlib import Path
 import pandas as pd
 import torch
 import torch.nn.functional as F
-from torch import nn
 
 from protgen.data import ProteinDataset
+from protgen.models.classifier import ProteinFamilyClassifier
 from protgen.models.rnn import BOS, EOS, PAD, RNNEncoder, decode
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,9 +49,15 @@ def load(device):
     encoder.load_state_dict(ckpt["state_dict"])
     encoder.eval().requires_grad_(False)
 
+    # The classifier's own shapes, so this follows 03_classifier.ipynb without repeating its
+    # hyperparameters: W_2 is (classes, hidden), W_1 is (hidden, features * embedding).
     heads = torch.load(ROOT / "results/classifier_head.pt", map_location=device)
-    num_classes = heads["head"]["weight"].shape[0]
-    head, eval_head = nn.Linear(heads["hidden"], num_classes), nn.Linear(heads["hidden"], num_classes)
+    vocab_size, embedding_dim = heads["head"]["embedding.weight"].shape
+    num_output, num_hidden = heads["head"]["W_2"].shape
+    config = dict(num_features=heads["head"]["W_1"].shape[1] // embedding_dim,
+                  vocab_size=vocab_size, embedding_dim=embedding_dim,
+                  num_hidden=num_hidden, num_output=num_output)
+    head, eval_head = ProteinFamilyClassifier(**config), ProteinFamilyClassifier(**config)
     head.load_state_dict(heads["head"]); eval_head.load_state_dict(heads["eval_head"])
     return encoder, head.to(device).eval(), eval_head.to(device).eval()
 
@@ -55,20 +68,24 @@ def sample(encoder, head, target, lam, variant, n, max_length, device):
     token = torch.full((n,), BOS, dtype=torch.long, device=device)
     done = torch.zeros(n, dtype=torch.bool, device=device)
     state, out, stats = None, [], []
+    hist = torch.zeros(n, max_length, dtype=torch.long, device=device)   # as rnn.sample keeps it
+    hist[:, 0] = BOS
 
-    for _ in range(max_length - 2):
+    for i in range(max_length - 2):
         logits, _, state = encoder.step(token, state)
         B, V = logits.shape
-        cand = torch.arange(V, device=device).repeat(B)
-        wide = tuple(s.repeat_interleave(V, dim=1) for s in state)
-        _, h_next, _ = encoder.step(cand, wide)
-        logp_y = F.log_softmax(head(h_next), -1)[:, target].view(B, V)
+        # The notebook's hook: every candidate token is written after the prefix and the whole
+        # padded sequence goes through the classifier.
+        cand = hist.repeat_interleave(V, dim=0)                          # (B*V, T)
+        cand[:, i + 1] = torch.arange(V, device=device).repeat(B)
+        logp_y = F.log_softmax(head(cand), dim=-1)[:, target].view(B, V)
 
         base = logits.softmax(-1)
         if variant == "eos_neutral":
             logp_y = logp_y.clone()
             logp_y[:, EOS] = (base * logp_y).sum(-1)
         guided = logits + lam * logp_y
+        guided[:, [PAD, BOS]] = float("-inf")       # the hook masks them too
         p_guided = guided.softmax(-1)
 
         active = ~done & (base[:, EOS] > 0.05)
@@ -78,6 +95,7 @@ def sample(encoder, head, target, lam, variant, n, max_length, device):
 
         token = torch.multinomial(p_guided, 1).squeeze(1)
         token = token.masked_fill(done, PAD)
+        hist[:, i + 1] = token
         done |= token == EOS
         out.append(token)
         if done.all():
@@ -89,11 +107,10 @@ def sample(encoder, head, target, lam, variant, n, max_length, device):
 
 
 @torch.no_grad()
-def predict_family(encoder, eval_head, data, seqs, device):
+def predict_family(eval_head, data, seqs, device):
+    """As 03_classifier.ipynb scores finished sequences: the tokens straight through eval_head."""
     X = torch.stack([data.encode(s) for s in seqs]).to(device)
-    _, h = encoder(X)
-    last = torch.tensor([len(s) + 1 for s in seqs], device=device)
-    return eval_head(h[torch.arange(len(seqs), device=device), last]).argmax(-1).cpu()
+    return eval_head(X).argmax(-1).cpu()
 
 
 def main():
@@ -122,7 +139,7 @@ def main():
             torch.manual_seed(args.seed)
             seqs, st = sample(encoder, head, target, lam, variant, args.n, data.max_length, device)
             L = pd.Series([len(s) for s in seqs])
-            member = (predict_family(encoder, eval_head, data, seqs, device) == target).float().mean()
+            member = (predict_family(eval_head, data, seqs, device) == target).float().mean()
             rows.append({
                 "variant": variant, "lambda": lam,
                 "mean_len": L.mean(), "frac_at_cap": (L >= cap).mean(), "frac_empty": (L == 0).mean(),

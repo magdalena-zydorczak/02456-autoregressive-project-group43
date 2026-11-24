@@ -42,8 +42,12 @@ metric exists to catch. Your own samples should land well below 1; see the contr
 | `make_controls.py` | no | The positive (real test proteins) and negative (the same proteins shuffled) controls, as sample CSVs to score with `eval.py`. |
 | `compare_structures.py` | no | Compares the folded structures of several sets: fold (TM-score to real structures), secondary structure, compactness, pLDDT along the chain, structural diversity. |
 | `plot_structure.py` | no | PNG + interactive HTML of one predicted structure, coloured by pLDDT. |
+| `make_guidance_comparison.py` | no | Both guidance sweeps, the unguided LSTM and the family-matched controls in one CSV, one `setting` each, for `eval.py`. |
+| `diagnose_eos.py` | no | Checks whether classifier guidance suppresses `<EOS>` (needs `results/rnn.pt` and `classifier_head.pt`). |
+| `smoke_test_cfg.py` | no | Shape, interface and guidance-arithmetic checks for `protgen.models.cfg` on an untrained model. |
+| `demo_cfg_fake_data.py` | no | Classifier-free guidance end to end on synthetic families; checks the plumbing, not a result. |
 
-All four run anywhere - only `--fold` needs a GPU. Running them on the cluster is `hpc/`, and the
+All of them run anywhere - only `--fold` needs a GPU. Running them on the cluster is `hpc/`, and the
 [root README](../README.md#on-the-cluster-dtu-hpc) is the one place that describes it.
 
 The measurements themselves are `protgen.metrics`, so the same number can be had from a notebook
