@@ -10,7 +10,7 @@
 
 # Rebuild every model from scratch and check the pipeline end to end:   bsub < hpc/check_pipeline.sh
 #
-# 1. smoke_test_cfg.py on an untrained model (shapes, interfaces, guidance arithmetic)
+# 1. eval/smoke_test_cfg.py on an untrained model (shapes, interfaces, guidance arithmetic)
 # 2. 02_RNN -> results/rnn.pt, 03_classifier -> results/classifier_head.pt and the lambda sweep,
 #    04_CFG -> results/cfg_rnn.pt and the CFG sweep. The executed copies,
 #    with their printed output, land in results/executed/.
@@ -29,7 +29,7 @@ nvidia-smi -L || true
 step() { echo; echo "=== $* ($(date +%T))"; }
 
 step "smoke test"
-uv run python smoke_test_cfg.py
+uv run python eval/smoke_test_cfg.py
 
 mkdir -p results/executed results/sequences
 for nb in 02_RNN 03_classifier 04_CFG; do
