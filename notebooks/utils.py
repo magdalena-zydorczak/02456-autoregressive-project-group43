@@ -22,7 +22,6 @@ def load_data(data_dir_path, type="train", task="classification", batch_size=32,
 
     print(f"# {type} data, task: {task}\n Tokens shape: {X.shape}\n Labels (shape): {y_labels.shape}")
     
-    # defaults match what 01_MLP, 02_RNN and 03_classifier already used; 04_CFG passes its own
     loader = DataLoader(data, batch_size=batch_size, shuffle=shuffle)
     
     return data, loader, X, y_labels
