@@ -1,19 +1,6 @@
-"""End-to-end run of the classifier-free guidance pipeline on FAKE data.
-
-Nothing here is a result. The point is to exercise our part of the project -
-condition dropout, the two branches, the guidance sweep, the scoring - without
-waiting for the group's trained LSTM (`02_RNN.ipynb`) or the classifier head from
-`03_classifier.ipynb`. The data is synthetic, so the numbers say whether the
-*plumbing* works, not whether the model is any good at proteins.
-
-Fake families are separable by construction: each one draws most of its
-residues from its own four-letter signature. That gives a ground-truth family
-for every generated sequence, so guidance can be checked without trusting a
-learned classifier at all.
+"""Run the CFG pipeline on fake data to check that it works (not a result).
 
     uv run python eval/demo_cfg_fake_data.py
-
-Writes to data/fake/ and results/fake/, both gitignored.
 """
 
 from pathlib import Path
@@ -31,20 +18,19 @@ ROOT = Path(__file__).resolve().parent.parent
 DEVICE = torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
 DATA_DIR, OUT_DIR = ROOT / "data/fake", ROOT / "results/fake"
 SIGNATURES = {"AcyP": "ACDE", "HPr": "KLMN", "HU": "STVW"}
-SIGNATURE_SHARE = 0.7   # fraction of residues drawn from the family's own letters
+SIGNATURE_SHARE = 0.7
 N_TRAIN, N_VAL = 3000, 600
 SCALES = [0.0, 1.0, 2.0, 3.0, 5.0, 10.0]
 N_SAMPLES = 200
 
 
 def make_fake_data(n, seed):
-    """One row per sequence, `sequence,family`, like the real split."""
     rng = np.random.default_rng(seed)
     rows = []
     for _ in range(n):
         family = FAMILIES[rng.integers(len(FAMILIES))]
         signature = list(SIGNATURES[family])
-        length = int(rng.integers(68, 128))     # the real split's range
+        length = int(rng.integers(68, 128))
         residues = [
             rng.choice(signature) if rng.random() < SIGNATURE_SHARE else rng.choice(list(AA))
             for _ in range(length)
@@ -54,13 +40,11 @@ def make_fake_data(n, seed):
 
 
 def ground_truth_family(sequence):
-    """Which signature does this sequence use most? No learned model involved."""
     counts = [sum(c in SIGNATURES[f] for c in sequence) for f in FAMILIES]
     return int(np.argmax(counts))
 
 
 def epoch_loss(model, loader, criterion, p, optimizer=None):
-    """Mean per-token loss over one pass; trains when an optimizer is given."""
     train = optimizer is not None
     model.train() if train else model.eval()
     total, n = 0.0, 0
@@ -118,8 +102,7 @@ def main():
     train_loader = DataLoader(data_train, batch_size=64, shuffle=True)
     val_loader = DataLoader(data_val, batch_size=64)
 
-    # the conditional generator: the group's LSTM (protgen.models.rnn) plus a family embedding;
-    # on real data notebook 04 starts this from results/rnn.pt instead of from scratch
+    # conditional LSTM
     torch.manual_seed(0)
     model = ConditionalRNNEncoder(
         vocab_size=data_train.vocab_size, emb_dim=32, hidden=128, num_classes=len(FAMILIES),
@@ -140,10 +123,9 @@ def main():
         nll_uncond = epoch_loss(model, val_loader, criterion, 1.0)
     print(f"\n  val NLL conditional {nll_cond:.4f} (ppl {np.exp(nll_cond):.2f})")
     print(f"  val NLL null branch {nll_uncond:.4f} (ppl {np.exp(nll_uncond):.2f})")
-    print("  the gap is the conditioning doing something\n")
+    print()
 
-    # the held-out head, as in 03_classifier: two heads on frozen null-branch features, disjoint
-    # parameters. `eval_head` never guides anything, so it can score.
+    # classifier heads on the frozen features
     print("training the scoring head on frozen null-branch features")
     frozen = model.eval().requires_grad_(False)
     H_train, H_val = encode_all(frozen, data_train.tokens), encode_all(frozen, data_val.tokens)
@@ -175,7 +157,7 @@ def main():
     torch.save({"head": head.state_dict(), "eval_head": eval_head.state_dict(),
                 "hidden": H_train.shape[-1]}, OUT_DIR / "classifier_head.pt")
 
-    # the guidance sweep
+    # guidance sweep
     target = data_train.fam_to_idx["HU"]
     print(f"classifier-free guidance towards {FAMILIES[target]} "
           f"(signature {SIGNATURES[FAMILIES[target]]})\n")
@@ -203,16 +185,6 @@ def main():
     print(table.round(3).to_string())
     table.to_csv(OUT_DIR / "guidance_sweep.csv")
 
-    print(f"""
-Reading the table
-  signature share  fraction of residues from {FAMILIES[target]}'s own four letters.
-                   {SIGNATURE_SHARE:.0%} is what the training data has; w=0 should sit near
-                   the 3-family average, and rise with w.
-  ground truth     fraction whose dominant signature is {FAMILIES[target]}'s. No learned
-                   model in the loop - this is the fake data's own rule.
-  eval_head        the same fraction as judged by the held-out head, the metric the real
-                   runs will use. It should track the ground-truth column.
-""")
     print("DEMO COMPLETE (fake data - not a result)")
 
 

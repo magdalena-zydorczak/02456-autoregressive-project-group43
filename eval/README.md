@@ -43,7 +43,6 @@ metric exists to catch. Your own samples should land well below 1; see the contr
 | `compare_structures.py` | no | Compares the folded structures of several sets: fold (TM-score to real structures), secondary structure, compactness, pLDDT along the chain, structural diversity. |
 | `plot_structure.py` | no | PNG + interactive HTML of one predicted structure, coloured by pLDDT. |
 | `make_guidance_comparison.py` | no | Both guidance sweeps, the unguided LSTM and the family-matched controls in one CSV, one `setting` each, for `eval.py`. |
-| `diagnose_eos.py` | no | Checks whether classifier guidance suppresses `<EOS>` (needs `results/rnn.pt` and `classifier_head.pt`). |
 | `smoke_test_cfg.py` | no | Shape, interface and guidance-arithmetic checks for `protgen.models.cfg` on an untrained model. |
 | `demo_cfg_fake_data.py` | no | Classifier-free guidance end to end on synthetic families; checks the plumbing, not a result. |
 

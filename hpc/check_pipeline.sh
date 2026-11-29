@@ -14,8 +14,7 @@
 # 2. 02_RNN -> results/rnn.pt, 03_classifier -> results/classifier_head.pt and the lambda sweep,
 #    04_CFG -> results/cfg_rnn.pt and the CFG sweep. The executed copies,
 #    with their printed output, land in results/executed/.
-# 3. eval/diagnose_eos.py: does classifier guidance suppress <EOS>?
-# 4. Sequence metrics (no folding) on the regenerated guidance comparison.
+# 3. Sequence metrics (no folding) on the regenerated guidance comparison.
 #
 # Run `bash hpc/setup_env.sh` once before this, and warm nbconvert on the login node with
 # `uv run --with nbconvert jupyter nbconvert --version`.
@@ -37,9 +36,6 @@ for nb in 02_RNN 03_classifier 04_CFG; do
     uv run --with nbconvert jupyter nbconvert --to notebook --execute \
         --ExecutePreprocessor.timeout=3600 --output-dir results/executed "notebooks/$nb.ipynb"
 done
-
-step "EOS diagnosis"
-uv run python eval/diagnose_eos.py
 
 step "guidance comparison, sequence metrics"
 uv run python eval/make_guidance_comparison.py

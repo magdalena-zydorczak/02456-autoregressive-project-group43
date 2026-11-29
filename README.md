@@ -310,7 +310,7 @@ src/protgen/
     structures.py  secondary structure, compactness, TM-score
 eval/              the entry points, runnable anywhere: eval.py, make_controls.py,
                    compare_structures.py, plot_structure.py, plus the guidance scripts
-                   (make_guidance_comparison.py, diagnose_eos.py, smoke_test_cfg.py,
+                   (make_guidance_comparison.py, smoke_test_cfg.py,
                    demo_cfg_fake_data.py). What the numbers mean is in eval/README.md
 hpc/               how to run them on the cluster: the #BSUB job scripts, the setup script and the
                    shared settings. logs/ is where a job's .out/.err land

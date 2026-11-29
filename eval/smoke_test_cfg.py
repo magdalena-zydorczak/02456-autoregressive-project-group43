@@ -1,7 +1,4 @@
-"""Smoke test for classifier-free guidance on the group's LSTM.
-
-Checks shapes, the interface shared with `protgen.models.rnn`, and the guidance
-arithmetic on an UNTRAINED model, so it says nothing about sequence quality.
+"""Quick checks for the CFG model on an untrained network (shapes, sampling, guidance).
 
     uv run python eval/smoke_test_cfg.py
 """
@@ -48,9 +45,9 @@ def guidance(head, lam, target=2):  # copied from 03_classifier.ipynb
 
 def main():
     torch.manual_seed(42)
-    base = RNNEncoder(vocab_size=VOCAB, emb_dim=EMB, hidden=HIDDEN).eval()  # their default: 2 layers
+    base = RNNEncoder(vocab_size=VOCAB, emb_dim=EMB, hidden=HIDDEN).eval()
     tmp = Path(tempfile.mkdtemp())
-    torch.save({"config": base.config, "state_dict": base.state_dict()}, tmp / "rnn.pt")  # as 02_RNN does
+    torch.save({"config": base.config, "state_dict": base.state_dict()}, tmp / "rnn.pt")
 
     print("starting from the group's checkpoint")
     model = from_unconditional(tmp / "rnn.pt").eval()
@@ -66,7 +63,6 @@ def main():
     check("before fine-tuning, a family condition changes nothing either",
           torch.allclose(fam_logits, base_logits, atol=1e-6))
 
-    # give the family table some weight, as training would
     with torch.no_grad():
         model.family_embed.weight.normal_()
 
@@ -93,7 +89,7 @@ def main():
           0.08 < (dropped == NULL_FAMILY).float().mean().item() < 0.12)
 
     print("\nthe group's sampler and classifier-guidance hook run on this model")
-    HOOK_LENGTH = 22   # the max_length the hook is exercised at below
+    HOOK_LENGTH = 22
     head = ProteinFamilyClassifier(num_features=HOOK_LENGTH, vocab_size=VOCAB,
                                    embedding_dim=8, num_hidden=16, num_output=len(FAMILIES))
 
