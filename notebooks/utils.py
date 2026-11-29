@@ -1,7 +1,7 @@
 from protgen.data import ProteinDataset
 from torch.utils.data import DataLoader
 
-def load_data(data_dir_path, type="train", task="classification"):
+def load_data(data_dir_path, type="train", task="classification", batch_size=32, shuffle=True):
     if type == "train":
         data = ProteinDataset(path_to_data=f"{data_dir_path}/train.csv")
     elif type == "val":
@@ -22,7 +22,8 @@ def load_data(data_dir_path, type="train", task="classification"):
 
     print(f"# {type} data, task: {task}\n Tokens shape: {X.shape}\n Labels (shape): {y_labels.shape}")
     
-    loader = DataLoader(data, batch_size=32, shuffle=True)
+    # defaults match what 01_MLP, 02_RNN and 03_classifier already used; 04_CFG passes its own
+    loader = DataLoader(data, batch_size=batch_size, shuffle=shuffle)
     
     return data, loader, X, y_labels
 
